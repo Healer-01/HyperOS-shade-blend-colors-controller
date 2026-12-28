@@ -76,4 +76,19 @@ class ShadeDimPolicyTest {
         assertEquals("[#33999999 (mode 21), #330D8000 (mode 106)]", ShadeDimPolicy.formatRecipeHex(recipe))
         assertEquals("[]", ShadeDimPolicy.formatRecipeHex(null))
     }
+
+    @Test
+    fun forcePassBlurDimBlendColorsScalesCleanlyAndPreservesMode9() {
+        val stockDim = intArrayOf(0x59555555, 9)
+
+        val zero = ShadeDimPolicy.buildBlendColors(stockDim, 0f)
+        assertArrayEquals(intArrayOf(0x00555555, 9), zero)
+
+        val twenty = ShadeDimPolicy.buildBlendColors(stockDim, 20f)
+        assertArrayEquals(intArrayOf(0x12555555, 9), twenty)
+
+        val hundred = ShadeDimPolicy.buildBlendColors(stockDim, 100f)
+        assertArrayEquals(stockDim, hundred)
+        assertFalse(hundred === stockDim)
+    }
 }

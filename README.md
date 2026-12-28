@@ -2,7 +2,7 @@
 
 适用于 **HyperOS 4** 的现代 **LSPosed 模块**（基于 `libxposed` API 102），用于实时调节**下拉控制中心与下拉通知中心**的统一背景压暗程度，在保留原厂柔光玻璃混色质感的同时自由控制背景通透度。
 
-> 已针对小米 17（`MiuiSystemUI 17.03.260226.r` / `MIUISystemUIPlugin 18.3.2.57.0`）测试并对齐调用链路。
+> 已针对小米 17（`MiuiSystemUI 17.03.260226.r` / `MIUISystemUIPlugin 18.3.2.57.0`）测试并对齐调用链路，并完成小米平板 8 Pro（`piano` / `OS4.0.6.0.XPYCNXM`）只读校验与统一平板适配（横屏居中限宽界面、`updateBlendColors()` 归属刷新与 `forcePassBlur` 热刷新保护）。
 
 ## 当前版本特性
 

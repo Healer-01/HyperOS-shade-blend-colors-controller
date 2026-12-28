@@ -70,6 +70,8 @@ internal object ShadeBackdropHooks {
     private var notifBlendField: Field? = null
     private var ccBlendField: Field? = null
     private var combinedBlendField: Field? = null
+    private var forcePassBlurEnabledField: Field? = null
+    private var dimBlendColorsField: Field? = null
     private var lazyGetMethod: Method? = null
 
     fun install(module: XposedModule, loader: ClassLoader) {
@@ -121,6 +123,8 @@ internal object ShadeBackdropHooks {
             notifBlendField = ShadeReflect.findDeclaredFieldOrNull(controllerClass, "notificationBlendBackground")
             ccBlendField = ShadeReflect.findDeclaredFieldOrNull(controllerClass, "controlCenterBlendBackground")
             combinedBlendField = ShadeReflect.findDeclaredFieldOrNull(controllerClass, "combinedBlendBackground")
+            forcePassBlurEnabledField = ShadeReflect.findDeclaredFieldOrNull(controllerClass, "forcePassBlurEnabled")
+            dimBlendColorsField = ShadeReflect.findDeclaredFieldOrNull(controllerClass, "dimBlendColors")
 
             // 1) Capture View and BlendBackground ownership during controller start()
             module.hook(startTarget.method)
@@ -137,6 +141,26 @@ internal object ShadeBackdropHooks {
                         captureControllerOwners(controller)
                     }
                     result
+                }
+
+            // 1b) Re-capture View/BlendBackground ownership on orientation/theme/config updates
+            ShadeReflect.findDeclaredMethodOrNull(controllerClass, "updateBlendColors")
+                ?.let { updateMethod ->
+                    module.hook(updateMethod)
+                        .setId("shade-blend-controller-update-colors")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val controller = chain.thisObject
+                            if (controller != null) {
+                                cachedControllerRef = WeakReference(controller)
+                                captureControllerViews(controller)
+                            }
+                            val result = chain.proceed()
+                            if (controller != null) {
+                                captureControllerOwners(controller)
+                            }
+                            result
+                        }
                 }
 
             // 2) Intercept MiBlurCompat.setMiBackgroundBlendColors(View, int[], float)
@@ -248,6 +272,9 @@ internal object ShadeBackdropHooks {
                 blendBackgroundClass.name,
                 controllerClass.name + "\$start\$2\$1",
                 controllerClass.name + "\$start\$1\$1",
+                controllerClass.name + "\$start\$13\$1",
+                controllerClass.name + "\$start\$13\$2",
+                controllerClass.name + "\$start\$13\$3",
             )
 
             module.log(Log.INFO, TAG, "ShadeBlendBlurController hooks installed (${controllerClass.name})")
@@ -331,7 +358,17 @@ internal object ShadeBackdropHooks {
                     val ratio = runCatching { ratioField.getFloat(owner) }
                         .getOrElse { lastRatios[view] ?: 0f }
                     if (!enabled && ratio <= 0f) return@runCatching
-                    val stockRecipe = (recipeField.get(owner) as? IntArray) ?: lastStockColors[view]
+                    val role = ownerRoles[owner] ?: viewRoles[view]
+                    val controller = cachedControllerRef?.get()
+                    val forcePassBlurActive = controller != null &&
+                        runCatching { forcePassBlurEnabledField?.getBoolean(controller) == true }.getOrDefault(false)
+                    val stockRecipe = if (role == PanelRole.COMBINED_WINDOW && forcePassBlurActive) {
+                        lastStockColors[view]
+                            ?: (runCatching { dimBlendColorsField?.get(controller) as? IntArray }.getOrNull())
+                            ?: (recipeField.get(owner) as? IntArray)
+                    } else {
+                        (recipeField.get(owner) as? IntArray) ?: lastStockColors[view]
+                    }
                     setColors.invoke(null, view, stockRecipe, ratio)
                 }
             }
