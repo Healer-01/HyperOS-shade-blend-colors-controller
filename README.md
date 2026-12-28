@@ -6,10 +6,12 @@
 
 ## 当前版本特性
 
-- **单一「统一背景暗度」调节**：精简冗余选项，仅保留一个统一滑块与快捷预设（`0% 全透`、`15%`、`20% 默认`、`30%`、`50%`、`80%`、`100% 原厂`），同步控制下拉控制中心、通知中心及合二为一背景，并附带通知中心背景压暗实时预览。
-- **仅保留原厂整体缩放策略**：完整保留 HyperOS 原厂柔光玻璃（`mode 21 + mode 106`）或经典磨砂（`mode 28`）混色结构，仅按设定百分比等比缩放各色层的 Alpha 通道，不改变原厂混色模式。
-- **Miuix 原生质感界面**：基于 [`miuix-kotlin-multiplatform`](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）构建，适配系统深色/浅色主题，页面内展示模块状态、暗度调节、只读诊断、「关于模块」与项目主页入口，以及开源组件「引用」与许可信息。
-- **零重启实时热生效**：通过 `libxposed` API 102 `RemotePreferences` 跨进程实时同步配置，拖动滑块即可生效；关闭「启用背景压暗调节」开关可立即还原系统默认压暗效果。
+- **双压暗策略可选**：
+  - **原厂柔光（`BIONICS_SOFT_LIGHT`，默认）**：保留 HyperOS 原厂柔光玻璃 Lab 质感，强制锁定 `mode 106` 的 Alpha 为 `0xFF`，按设定百分比平滑插值 `libhwui` Lab 亮度区间（`0%` 接近原壁纸亮度，`100%` 严格还原官方默认压暗），彻底修复直接缩放 `mode 106` Alpha 导致高百分比反而更暗的问题，并对被第三方模块改写的异常色值（`alpha < 0xFF`）自动恢复干净原厂基线；其余普通/磨砂层（`mode 21` / `mode 28` / `mode 9`）同步按比例缩放 Alpha。
+  - **线性黑幕（`LINEAR_SCRIM`）**：保留饱和度层（`mode 26` / `mode 201`），移除原厂 `mode 21 / 106 / 28 / 9` 混色层，改用标准 `SrcOver`（`mode 3`）线性纯黑遮罩（`0%` 完全通透，`100%` 纯黑），不受其他柔光参数改动干扰。
+- **统一背景暗度调节与实时预览**：提供统一滑块、快捷预设（`0% 全透`、`15%`、`20% 默认`、`30%`、`50%`、`80%`，以及随策略切换的 `100% 原厂` / `100% 纯黑`）与策略感知的实时预览，同步控制下拉控制中心、通知中心及合二为一背景。
+- **Miuix 原生质感界面**：基于 [`miuix-kotlin-multiplatform`](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）构建，支持平板居中限宽布局与深浅色主题，页面内展示模块状态、策略与暗度调节、只读诊断、「关于模块」与项目主页入口，以及开源组件「引用」与许可信息。
+- **零重启实时热生效**：通过 `libxposed` API 102 `RemotePreferences` 跨进程实时同步配置，切换策略或拖动滑块即可生效；关闭「启用背景压暗调节」开关可立即还原系统默认压暗效果。
 
 ## 使用与作用域
 
@@ -22,10 +24,15 @@
 ## Hook 目标与原理
 
 1. **`com.miui.systemui.shade.blur.ShadeBlendBlurControllerImpl`**（兼容回退 `ShadeBlendBlurController` / `ShadeBlurController#start()`）
-   - 在 `start()` 与 `$BlendBackground.applyBlendColors()` 处精准识别 `notificationPanelBackground`、`controlCenterBackground` 与 `shadeWindowBackground` 三个背景 View 归属，并拦截 `com.miui.systemui.util.MiBlurCompat.setMiBackgroundBlendColors(View, int[], float)`，按统一暗度百分比对原厂混色数组整体缩放 Alpha 通道。
-   - 通过 `module.deoptimize(...)` 对控制器与协程回调做去优化，并在 `applyBlendColors()` 返回后补充回放，防止 ART 内联绕过 Hook。
+   - 在 `start()`、`updateBlendColors()` 与 `$BlendBackground.applyBlendColors()` 处精准识别 `notificationPanelBackground`、`controlCenterBackground` 与 `shadeWindowBackground` 三个背景 View 归属，并拦截 `com.miui.systemui.util.MiBlurCompat.setMiBackgroundBlendColors(View, int[], float)`。
+   - **策略执行机制**：
+     - **`BIONICS_SOFT_LIGHT`（原厂柔光）**：针对 `libhwui` 中 `mode 106` 着色器 `mix(child, labColor(background, r, g), a)` 的语义，锁定其 Alpha 通道为 `0xFF`（避免透明 `child` 被混向纯黑），将 Lab 亮度参数 `(m, n)` 从 `0%` 时的恒等映射 `#FF00FF00` 线性插值至 `100%` 时的原厂目标 `#FF0D8000`（如 `50%` 为 `#FF07C000`）；若检测到输入色值 Alpha `< 0xFF`（例如被其他模块篡改），则自动回退到干净原厂目标后再插值。同时按百分比等比缩放 `mode 21`、`mode 28`、`mode 9` 等其余层的 Alpha。
+     - **`LINEAR_SCRIM`（线性黑幕）**：仅保留 `mode 26` / `mode 201` 饱和度层，移除 `mode 21 / 106 / 28 / 9` 层，并在末尾追加 `[blackScrimColor, 3 (SrcOver)]` 实现 `0%` 全透到 `100%` 纯黑的线性黑幕。
+   - 通过 `module.deoptimize(...)` 对控制器与协程回调做去优化，保留 `forcePassBlur` 热刷新保护，并在 `applyBlendColors()` 返回后补充回放，防止 ART 内联绕过 Hook。
 2. **`com.miui.systemui.shade.blur.ShadeWindowBlurControllerImpl`**
-   - 覆盖 `windowBackground` 的 `View.setBackgroundColor(int)` 与 `applyMiSelfBlurEffect(List, float)`，按统一暗度同步缩放窗口级压暗，避免回退路径残留系统默认黑幕。
+   - 覆盖 `windowBackground` 的 `View.setBackgroundColor(int)` 与 `applyMiSelfBlurEffect(List, float)`，并按当前策略同步生效：`BIONICS_SOFT_LIGHT` 按百分比等比缩放原厂窗口暗度（保留原厂 RGB 与最大 Alpha），`LINEAR_SCRIM` 则使用 `0%–100%` 纯黑遮罩，避免回退路径残留系统默认黑幕。
+
+> **兼容性提示**：请勿同时启用其他修改 SystemUI 下拉面板模糊或混色的 Xposed 模块（例如 HyperLight 的下拉模糊/混色相关开关）。多个模块同时 Hook `ShadeBlendBlurControllerImpl` 或改写 `mode 106` 参数，可能导致边缘模糊镜像异常、亮度叠加错乱或策略冲突。
 
 > 说明：另一个系统资源 `window_background_blend_colors_bionics` 主要由 `BlurUtilsExt` 与 `ModalWindowManager`（如长按通知弹出模态菜单等窗口模糊场景）读取，不属于下拉控制中心/通知中心主面板背景链路。
 

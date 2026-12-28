@@ -185,9 +185,11 @@ internal object ShadeBackdropHooks {
                         }
 
                         val dimPercent = ShadeDimPolicy.normalizePercent(settings.dimPercent)
+                        val effectiveDim = ShadeDimPolicy.effectiveAnimationDimPercent(dimPercent, ratio)
                         val customColors = ShadeDimPolicy.buildBlendColors(
                             original = originalColors,
-                            dimPercent = dimPercent,
+                            dimPercent = effectiveDim,
+                            strategy = settings.dimStrategy,
                         )
 
                         compatCalls.incrementAndGet()
@@ -200,11 +202,13 @@ internal object ShadeBackdropHooks {
                             module.log(
                                 Log.INFO,
                                 TAG,
-                                "Applied shade dim ($role -> $dimPercent%): ${ShadeDimPolicy.formatRecipeHex(customColors)}",
+                                "Applied shade dim ($role -> $dimPercent%, ratio=$ratio, ${settings.dimStrategy.name}): ${ShadeDimPolicy.formatRecipeHex(customColors)}",
                             )
                         }
 
-                        chain.proceed(arrayOf(view, customColors, ratio))
+                        // Fold animation ratio into effectiveDim and pass 1.0f so MiBlurCompat skips
+                        // multiplying mode 106's alpha channel by ratio (< 0xFF causes dark veil flash).
+                        chain.proceed(arrayOf(view, customColors, 1.0f))
                     }
             }
 
@@ -252,7 +256,7 @@ internal object ShadeBackdropHooks {
                         val settings = RuntimeSettingsHolder.current
                         out.println(
                             "  ShadeBlendController: enabled=${settings.enabled}" +
-                                ", strategy=SCALE_STOCK_ALPHA" +
+                                ", strategy=${settings.dimStrategy.name}" +
                                 ", dimPercent=${settings.dimPercent}%" +
                                 ", compatCalls=${compatCalls.get()}" +
                                 ", finalCalls=${finalCalls.get()}",

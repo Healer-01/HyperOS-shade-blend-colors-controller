@@ -2,12 +2,14 @@ package com.healer.hyperos.shadeblendcontroller.hook
 
 import android.util.Log
 import android.view.View
+import com.healer.hyperos.shadeblendcontroller.policy.DimStrategy
 import com.healer.hyperos.shadeblendcontroller.policy.ShadeDimPolicy
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 internal object ShadeWindowDimHooks {
     private const val TAG = "ShadeBlendCtrl"
@@ -100,6 +102,7 @@ internal object ShadeWindowDimHooks {
                         originalColor = stockColor,
                         stockMaxAlpha = baseAlpha,
                         dimPercent = dimPercent,
+                        strategy = settings.dimStrategy,
                     )
                     chain.proceed(arrayOf(adjusted))
                 }
@@ -115,12 +118,24 @@ internal object ShadeWindowDimHooks {
                         val savedAlpha = dimAlphaField.getInt(owner)
                         val savedRgb = dimRgbField.getInt(owner)
                         val dimPercent = ShadeDimPolicy.normalizePercent(settings.dimPercent)
+                        val targetAlpha: Int
+                        val targetRgb: Int
+                        when (settings.dimStrategy) {
+                            DimStrategy.BIONICS_SOFT_LIGHT -> {
+                                targetAlpha = (savedAlpha * (dimPercent / 100f))
+                                    .roundToInt()
+                                    .coerceIn(0, 255)
+                                targetRgb = savedRgb
+                            }
+
+                            DimStrategy.LINEAR_SCRIM -> {
+                                targetAlpha = ShadeDimPolicy.blackScrimColor(dimPercent, 1f) ushr 24
+                                targetRgb = 0
+                            }
+                        }
                         try {
-                            dimAlphaField.setInt(
-                                owner,
-                                ShadeDimPolicy.blackScrimColor(dimPercent, 1f) ushr 24,
-                            )
-                            dimRgbField.setInt(owner, 0)
+                            dimAlphaField.setInt(owner, targetAlpha)
+                            dimRgbField.setInt(owner, targetRgb)
                             chain.proceed()
                         } finally {
                             dimAlphaField.setInt(owner, savedAlpha)

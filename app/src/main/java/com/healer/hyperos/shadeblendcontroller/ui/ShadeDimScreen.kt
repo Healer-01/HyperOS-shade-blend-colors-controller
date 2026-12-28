@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.healer.hyperos.shadeblendcontroller.hook.ShadeBlendModuleEntry
+import com.healer.hyperos.shadeblendcontroller.policy.DimStrategy
 import com.healer.hyperos.shadeblendcontroller.policy.ShadeDimPolicy
 import kotlin.math.PI
 import kotlin.math.cos
@@ -131,9 +132,13 @@ fun ShadeDimScreen() {
                 SmallTitle(text = "背景暗度调节")
                 UnifiedDimControlCard(
                     enabled = settings.enabled,
+                    strategy = settings.dimStrategy,
                     dimPercent = settings.dimPercent,
                     onToggleEnabled = { checked ->
                         SettingsRepository.update { it.copy(enabled = checked) }
+                    },
+                    onStrategyChange = { strategy ->
+                        SettingsRepository.update { it.copy(dimStrategy = strategy) }
                     },
                     onDimPercentChange = { value ->
                         SettingsRepository.update { it.copy(dimPercent = value) }
@@ -284,8 +289,10 @@ private fun ModuleStatusCard(framework: FrameworkSnapshot) {
 @Composable
 private fun UnifiedDimControlCard(
     enabled: Boolean,
+    strategy: DimStrategy,
     dimPercent: Float,
     onToggleEnabled: (Boolean) -> Unit,
+    onStrategyChange: (DimStrategy) -> Unit,
     onDimPercentChange: (Float) -> Unit,
 ) {
     val normalized = ShadeDimPolicy.normalizePercent(dimPercent)
@@ -298,6 +305,81 @@ private fun UnifiedDimControlCard(
             title = "启用背景压暗调节",
             summary = "关闭后立即还原 HyperOS 系统默认压暗效果",
         )
+
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "压暗策略",
+                style = MiuixTheme.textStyles.headline1,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val strategyOptions = listOf(
+                    DimStrategy.BIONICS_SOFT_LIGHT to "原厂柔光",
+                    DimStrategy.LINEAR_SCRIM to "线性黑幕",
+                )
+                strategyOptions.forEach { (option, label) ->
+                    val selected = strategy == option
+                    val containerColor = when {
+                        !enabled && selected -> MiuixTheme.colorScheme.disabledPrimary
+                        !enabled -> MiuixTheme.colorScheme.disabledSecondaryVariant
+                        selected -> MiuixTheme.colorScheme.primary
+                        else -> MiuixTheme.colorScheme.secondaryVariant
+                    }
+                    val labelColor = when {
+                        !enabled && selected -> MiuixTheme.colorScheme.disabledOnPrimary
+                        !enabled -> MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                        selected -> MiuixTheme.colorScheme.onPrimary
+                        else -> MiuixTheme.colorScheme.onSecondaryVariant
+                    }
+                    Surface(
+                        onClick = { onStrategyChange(option) },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(50),
+                        color = containerColor,
+                        contentColor = labelColor,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MiuixTheme.textStyles.body2,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                color = labelColor,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = when (strategy) {
+                    DimStrategy.BIONICS_SOFT_LIGHT ->
+                        "保留 HyperOS 柔光 Lab 质感（锁定 mode 106 Alpha=255，按百分比平滑插值亮度区间）：0% 接近原壁纸亮度，100% 严格还原官方默认压暗"
+                    DimStrategy.LINEAR_SCRIM ->
+                        "移除原厂 mode 21/106，改用标准 SrcOver 线性黑遮罩：0% 完全通透，100% 纯黑，不受其他柔光模块干扰"
+                },
+                style = MiuixTheme.textStyles.body2,
+                lineHeight = 19.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
 
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
@@ -325,7 +407,12 @@ private fun UnifiedDimControlCard(
                         color = MiuixTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "采用原厂整体缩放策略，统一作用于控制中心与通知中心背景",
+                        text = when (strategy) {
+                            DimStrategy.BIONICS_SOFT_LIGHT ->
+                                "按百分比平滑插值原厂柔光亮度区间，统一作用于控制中心与通知中心背景"
+                            DimStrategy.LINEAR_SCRIM ->
+                                "按百分比线性控制 SrcOver 纯黑遮罩，统一作用于控制中心与通知中心背景"
+                        },
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -344,6 +431,7 @@ private fun UnifiedDimControlCard(
 
             NotificationShadePreview(
                 enabled = enabled,
+                strategy = strategy,
                 dimPercent = normalized,
                 roundedPercent = rounded,
             )
@@ -386,7 +474,10 @@ private fun UnifiedDimControlCard(
                             text = when (preset) {
                                 0 -> "0% 全透"
                                 20 -> "20% 默认"
-                                100 -> "100% 原厂"
+                                100 -> when (strategy) {
+                                    DimStrategy.BIONICS_SOFT_LIGHT -> "100% 原厂"
+                                    DimStrategy.LINEAR_SCRIM -> "100% 纯黑"
+                                }
                                 else -> "$preset%"
                             },
                             style = MiuixTheme.textStyles.footnote1,
@@ -402,19 +493,26 @@ private fun UnifiedDimControlCard(
 }
 
 /**
- * Simulated HyperOS Notification Center backdrop preview showing how the current dim percentage
- * darkens the blurred home-screen wallpaper behind crisp notification cards.
+ * Simulated HyperOS Notification Center backdrop preview showing how the current dim strategy
+ * and percentage darken the blurred home-screen wallpaper behind crisp notification cards.
  */
 @Composable
 private fun NotificationShadePreview(
     enabled: Boolean,
+    strategy: DimStrategy,
     dimPercent: Float,
     roundedPercent: Int,
 ) {
-    // Stock overall scaling darkens the blurred desktop wallpaper up to full stock dim (~72% scrim).
-    val effectivePercent = if (enabled) dimPercent else 100f
-    val dimAlpha = (0.72f * (effectivePercent / 100f)).coerceIn(0f, 0.72f)
-    val neutralTintAlpha = (0.12f * (effectivePercent / 100f)).coerceIn(0f, 0.12f)
+    val overlayAlpha = when {
+        !enabled -> 0.50f
+        strategy == DimStrategy.BIONICS_SOFT_LIGHT -> (0.50f * (dimPercent / 100f)).coerceIn(0f, 0.50f)
+        else -> (dimPercent / 100f).coerceIn(0f, 1f)
+    }
+    val neutralTintAlpha = when {
+        !enabled -> 0.06f
+        strategy == DimStrategy.BIONICS_SOFT_LIGHT -> (0.06f * (dimPercent / 100f)).coerceIn(0f, 0.06f)
+        else -> 0f
+    }
 
     Box(
         modifier = Modifier
@@ -477,12 +575,12 @@ private fun NotificationShadePreview(
             }
         }
 
-        // 2) Live background dim overlay driven by the unified dim slider
+        // 2) Live background dim overlay driven by the selected strategy and unified dim slider
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(Color(0xFF14161A).copy(alpha = neutralTintAlpha))
-                .background(Color.Black.copy(alpha = dimAlpha)),
+                .background(Color.Black.copy(alpha = overlayAlpha)),
         )
 
         // 3) Foreground HyperOS Notification Center clock & translucent cards
@@ -520,8 +618,12 @@ private fun NotificationShadePreview(
                         .background(Color.White.copy(alpha = 0.16f))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
+                    val strategyLabel = when (strategy) {
+                        DimStrategy.BIONICS_SOFT_LIGHT -> "原厂柔光"
+                        DimStrategy.LINEAR_SCRIM -> "线性黑幕"
+                    }
                     Text(
-                        text = if (enabled) "通知中心 · $roundedPercent%" else "已关闭 · 系统默认",
+                        text = if (enabled) "$strategyLabel · $roundedPercent%" else "已关闭 · 系统默认",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color.White,
@@ -532,7 +634,12 @@ private fun NotificationShadePreview(
             PreviewNotificationItem(
                 badgeColor = Color(0xFF3482FF),
                 appName = "系统界面",
-                message = "通知中心背景压暗实时预览（0% 最通透，100% 原厂暗度）",
+                message = when (strategy) {
+                    DimStrategy.BIONICS_SOFT_LIGHT ->
+                        "原厂柔光实时预览（0% 接近原壁纸，100% 官方默认压暗）"
+                    DimStrategy.LINEAR_SCRIM ->
+                        "线性黑幕实时预览（0% 完全通透，100% 纯黑遮罩）"
+                },
                 timeLabel = "刚刚",
                 cardAlpha = 0.18f,
             )
@@ -645,7 +752,8 @@ private fun DiagnosticsCard(onCopyCommand: () -> Unit) {
             Text(
                 text = "• 核心作用域：com.android.systemui（控制 ShadeBlendBlurControllerImpl 与 ShadeWindowBlurControllerImpl）\n" +
                     "• 补充作用域：miui.systemui.plugin（用于完整作用域识别与兼容声明）\n" +
-                    "• 修改暗度后通过 RemotePreferences 实时生效，无需重启系统界面。",
+                    "• 修改策略与暗度后通过 RemotePreferences 实时生效，无需重启系统界面。\n" +
+                    "• 兼容提醒：请勿同时开启其他修改系统界面下拉模糊/混色的模块（例如 HyperLight 的下拉模糊或混色功能），避免双重 Hook ShadeBlendBlurControllerImpl 导致边缘模糊镜像异常或亮度错乱。",
                 style = MiuixTheme.textStyles.body2,
                 lineHeight = 20.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -691,7 +799,7 @@ private fun AboutModuleCard(onOpenHomepage: () -> Unit) {
     Card(modifier = Modifier.padding(horizontal = 12.dp)) {
         Text(
             text = "HyperOS 柔光暗度控制是一个基于 libxposed API 102 的 HyperOS 4 系统界面美化模块。" +
-                "采用原厂混色配方整体缩放策略，为下拉控制中心与通知中心提供统一、通透且可实时调节的背景压暗视觉体验。",
+                "提供「原厂柔光」Lab 亮度平滑插值与「线性黑幕」双策略，为下拉控制中心与通知中心提供统一、通透且可实时调节的背景压暗视觉体验。",
             style = MiuixTheme.textStyles.body1,
             lineHeight = 24.sp,
             color = MiuixTheme.colorScheme.onSurface,
